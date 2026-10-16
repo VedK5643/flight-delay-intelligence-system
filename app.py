@@ -1,4 +1,5 @@
 import streamlit as st
+import altair as alt
 import pandas as pd
 import numpy as np
 import pickle
@@ -62,6 +63,20 @@ def get_encodings(_df):
 def get_route_distances(_df):
     return _df.groupby(['ORIGIN','DEST'])['DISTANCE'].first().to_dict()
 
+@st.cache_data
+def get_carrier_routes(route_df):
+    """Build carrier → origins and (carrier, origin) → destinations lookups."""
+    # Normalize join keys once so cached lookup keys match the widget values.
+    route_df = route_df.copy()
+    for column in ('OP_CARRIER', 'ORIGIN', 'DEST'):
+        route_df[column] = route_df[column].astype('string').str.strip()
+
+    carrier_origins = route_df.groupby('OP_CARRIER')['ORIGIN'].apply(
+        lambda values: sorted(values.dropna().unique())).to_dict()
+    carrier_origin_dests = route_df.groupby(['OP_CARRIER', 'ORIGIN'])['DEST'].apply(
+        lambda values: sorted(values.dropna().unique())).to_dict()
+    return carrier_origins, carrier_origin_dests
+
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 st.sidebar.title("✈ Flight Delay Intelligence")
@@ -111,8 +126,16 @@ if page == "🏠 Overview":
         st.subheader("Delay Rate by Month")
         monthly = df.groupby("MONTH")["ARR_DEL15"].mean().mul(100).round(2)
         monthly = monthly.reindex(range(1, 13))
-        monthly.index = [MONTH_NAMES[m] for m in monthly.index]
-        st.bar_chart(monthly)
+        monthly_data = pd.DataFrame({
+            "Month": [MONTH_NAMES[m] for m in range(1, 13)],
+            "Delay Rate (%)": monthly.to_numpy(),
+        })
+        monthly_chart = alt.Chart(monthly_data).mark_bar().encode(
+            x=alt.X("Month:N", sort=list(MONTH_NAMES.values()), title="Month"),
+            y=alt.Y("Delay Rate (%):Q", title="Delay Rate (%)"),
+            tooltip=["Month:N", alt.Tooltip("Delay Rate (%):Q", format=".2f")],
+        )
+        st.altair_chart(monthly_chart, width="stretch")
 
     with col_r:
         st.subheader("Delay Rate by Departure Hour")
@@ -135,6 +158,11 @@ elif page == "🔮 Delay Predictor":
 
     carrier_enc, origin_enc, dest_enc = get_encodings(df)
     route_dist_map = get_route_distances(df)
+    # Pass the route columns as a normal cache argument. Leading underscores
+    # exclude arguments from Streamlit's cache key and can leave stale lookups.
+    carrier_origins, carrier_origin_dests = get_carrier_routes(
+        df[['OP_CARRIER', 'ORIGIN', 'DEST']]
+    )
     col_form, col_result = st.columns([1, 1], gap="large")
 
     with col_form:
@@ -143,13 +171,23 @@ elif page == "🔮 Delay Predictor":
         carriers_list   = sorted(df["OP_CARRIER"].unique())
         carrier_display = [f"{c} — {CARRIER_NAMES.get(c, c)}" for c in carriers_list]
         carrier_sel     = st.selectbox("Airline", carrier_display)
-        carrier_code    = carrier_sel.split(" — ")[0]
+        carrier_code    = carrier_sel.split(" — ", 1)[0].strip()
 
-        airports_list = sorted(df["ORIGIN"].unique())
-        origin = st.selectbox("Origin Airport", airports_list,
-                              index=airports_list.index("ATL") if "ATL" in airports_list else 0)
-        dest   = st.selectbox("Destination Airport", airports_list,
-                              index=airports_list.index("LAX") if "LAX" in airports_list else 1)
+        # Airports filtered to only those this airline actually serves
+        origin_airports = carrier_origins.get(carrier_code, [])
+        if not origin_airports:
+            st.error(f"No origin airports found for {carrier_code}. Check the route data.")
+            st.stop()
+        origin = st.selectbox("Origin Airport", origin_airports,
+                              index=origin_airports.index("ATL") if "ATL" in origin_airports else 0)
+
+        # Destinations filtered to only where this airline flies from the selected origin
+        dest_airports = carrier_origin_dests.get((carrier_code, origin), [])
+        if not dest_airports:
+            st.error(f"No destinations found for {carrier_code} from {origin}. Check the route data.")
+            st.stop()
+        dest = st.selectbox("Destination Airport", dest_airports,
+                            index=dest_airports.index("LAX") if "LAX" in dest_airports else 0)
 
         c1, c2 = st.columns(2)
         dep_hour = c1.slider("Departure Hour", 0, 23, 8)
