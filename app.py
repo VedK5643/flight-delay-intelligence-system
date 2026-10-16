@@ -352,24 +352,27 @@ elif page == "🔬 SHAP Explainability":
     st.title("SHAP Explainability")
     st.caption("Why does the model predict a delay? SHAP values explain each feature's contribution.")
     st.markdown("---")
+    app_dir = os.path.dirname(os.path.abspath(__file__))
 
     col1, col2 = st.columns(2)
 
     with col1:
         st.subheader("Global Feature Importance")
         st.caption("Average SHAP impact across all predictions.")
-        for path in ["reports/shap_importance.png", "../reports/shap_importance.png"]:
-            if os.path.exists(path):
-                st.image(path)
-                break
+        importance_path = os.path.join(app_dir, "reports", "shap_importance.png")
+        if os.path.exists(importance_path):
+            st.image(importance_path)
+        else:
+            st.warning("SHAP feature importance image was not found in the deployed app files.")
 
     with col2:
         st.subheader("Feature Impact Direction")
         st.caption("Red = high feature value, Blue = low. Right = increases delay probability.")
-        for path in ["reports/shap_beeswarm.png", "../reports/shap_beeswarm.png"]:
-            if os.path.exists(path):
-                st.image(path)
-                break
+        beeswarm_path = os.path.join(app_dir, "reports", "shap_beeswarm.png")
+        if os.path.exists(beeswarm_path):
+            st.image(beeswarm_path)
+        else:
+            st.warning("SHAP impact image was not found in the deployed app files.")
 
     st.markdown("---")
     st.subheader("Key Insights")
